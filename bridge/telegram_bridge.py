@@ -306,8 +306,17 @@ def handle_slash(allowlist: dict[str, Any], chat_id: int, text: str) -> str | No
         return HELP_TEXT
     if cmd == "status":
         sid, first = session_for_chat(allowlist, chat_id)
+        # include latest git commit for context
+        try:
+            head = subprocess.check_output(  # noqa: S603
+                ["/usr/bin/git", "-C", str(WORKDIR), "log",
+                 "-1", "--pretty=%h %s"],
+                stderr=subprocess.DEVNULL, timeout=3,
+            ).decode().strip()
+        except Exception:  # noqa: BLE001
+            head = "(git unavailable)"
         return (f"session: {sid}\nfresh: {first}\nworkdir: {WORKDIR}\n"
-                f"policy: {allowlist.get('policy')}")
+                f"policy: {allowlist.get('policy')}\nhead: {head}")
     if cmd == "reset":
         new_uuid = reset_session(allowlist, chat_id)
         return f"🧹 session reset. next message starts fresh ({new_uuid})."

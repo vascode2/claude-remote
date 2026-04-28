@@ -37,18 +37,28 @@ fi
 print
 
 # 4. LaunchAgents
+declare -A AGENT_KIND=( \
+  [com.user.claude-remote-bridge]=keepalive \
+  [com.user.claude-remote-autocommit]=interval \
+  [com.user.claude-remote-caffeinate]=keepalive \
+)
 for label in com.user.claude-remote-bridge com.user.claude-remote-autocommit com.user.claude-remote-caffeinate; do
   line=$(launchctl list | awk -v l="$label" '$3==l {print $0}')
   if [[ -z $line ]]; then
     fail "$label not loaded — launchctl load -w ~/Library/LaunchAgents/$label.plist"
-  else
-    pid=$(print -- $line | awk '{print $1}')
-    rc=$(print -- $line | awk '{print $2}')
-    if [[ $pid == "-" ]]; then
-      warn "$label loaded but not running (last rc=$rc)"
+    continue
+  fi
+  pid=$(print -- $line | awk '{print $1}')
+  rc=$(print -- $line | awk '{print $2}')
+  kind=${AGENT_KIND[$label]:-keepalive}
+  if [[ $pid == "-" ]]; then
+    if [[ $kind == interval ]]; then
+      ok "$label scheduled (last rc=$rc, runs hourly)"
     else
-      ok "$label running (pid=$pid)"
+      fail "$label loaded but NOT running (last rc=$rc) — should be keepalive"
     fi
+  else
+    ok "$label running (pid=$pid)"
   fi
 done
 print
