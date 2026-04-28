@@ -47,11 +47,22 @@ LOG_FILE = HOME / "Library" / "Logs" / "claude-remote-bridge.log"
 
 CLAUDE_BIN = "/opt/homebrew/bin/claude"
 CLAUDE_TIMEOUT_SECONDS = 600  # max time for one prompt
+MAX_PROMPT_CHARS = 4000      # cap inbound to keep CLI args sane
 TELEGRAM_LONG_POLL_SECONDS = 50
 TELEGRAM_API_BASE = "https://api.telegram.org"
 PAIR_CODE_ALPHABET = string.ascii_lowercase.replace("l", "")  # readable
 PAIR_CODE_TTL_SECONDS = 600
-MAX_REPLY_CHARS = 3800  # Telegram hard limit ~4096; stay safe under
+MAX_REPLY_CHARS = 3800       # Telegram hard limit ~4096; stay safe under
+
+HELP_TEXT = (
+    "🤖 Claude bridge commands:\n"
+    "/help — this message\n"
+    "/reset — start a fresh Claude session (forget prior context)\n"
+    "/status — show current session id and working dir\n"
+    "/cancel — (no-op; sequential queue)\n"
+    "\nAnything else is sent to Claude running in ~/claude-remote.\n"
+    "Tip: use your phone's keyboard mic icon to dictate."
+)
 
 # ─── Logging ────────────────────────────────────────────────────────────────
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -230,8 +241,12 @@ def mark_session_started(allowlist: dict[str, Any], chat_id: int) -> None:
         save_json(ALLOWLIST_FILE, allowlist)
 
 
-def run_claude(prompt: str, session_id: str, first_use: bool) -> tuple[bool, str]:
-    """Returns (ok, output_text)."""
+def run_claude(prompt: str, session_id: str, first_use: bool) -> tuple[bool, str, bool]:
+    """Returns (ok, output_text, session_invalid).
+
+    session_invalid is True when claude reported the session id was unknown
+    or already in use, signalling the caller should mint a new uuid.
+    """
     session_flag = "--session-id" if first_use else "--resume"
     cmd = [
         CLAUDE_BIN,
@@ -244,7 +259,8 @@ def run_claude(prompt: str, session_id: str, first_use: bool) -> tuple[bool, str
     ]
     env = os.environ.copy()
     env.setdefault("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
-    log.info("invoking claude (session=%s, prompt=%r)", session_id, prompt[:120])
+    log.info("invoking claude (session=%s first=%s prompt=%r)",
+             session_id, first_use, prompt[:120])
     try:
         proc = subprocess.run(  # noqa: S603
             cmd,
@@ -256,18 +272,48 @@ def run_claude(prompt: str, session_id: str, first_use: bool) -> tuple[bool, str
         )
     except subprocess.TimeoutExpired:
         log.error("claude timed out after %ss", CLAUDE_TIMEOUT_SECONDS)
-        return False, f"⏱ claude timed out after {CLAUDE_TIMEOUT_SECONDS}s."
+        return False, f"⏱ claude timed out after {CLAUDE_TIMEOUT_SECONDS}s.", False
     except FileNotFoundError:
         log.exception("claude not found at %s", CLAUDE_BIN)
-        return False, f"claude binary missing at {CLAUDE_BIN}"
+        return False, f"claude binary missing at {CLAUDE_BIN}", False
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip() or "(no output)"
         log.warning("claude exit %d: %s", proc.returncode, err[:400])
-        return False, f"claude exited {proc.returncode}:\n{err[-2000:]}"
+        invalid = (
+            "No conversation found with session ID" in err
+            or "already in use" in err
+        )
+        return False, f"claude exited {proc.returncode}:\n{err[-2000:]}", invalid
     out = (proc.stdout or "").strip()
     if not out:
         out = "(claude produced no output)"
-    return True, out
+    return True, out, False
+
+
+def reset_session(allowlist: dict[str, Any], chat_id: int) -> str:
+    """Create a brand-new session uuid for this chat. Returns new uuid."""
+    sessions = allowlist.setdefault("session_by_chat", {})
+    new_uuid = str(uuid.uuid4())
+    sessions[str(chat_id)] = {"uuid": new_uuid, "started": False}
+    save_json(ALLOWLIST_FILE, allowlist)
+    return new_uuid
+
+
+def handle_slash(allowlist: dict[str, Any], chat_id: int, text: str) -> str | None:
+    """Returns reply text if message is a recognized slash command, else None."""
+    cmd = text.lstrip("/").strip().split()[0].lower() if text.startswith("/") else ""
+    if cmd in ("help", "start"):
+        return HELP_TEXT
+    if cmd == "status":
+        sid, first = session_for_chat(allowlist, chat_id)
+        return (f"session: {sid}\nfresh: {first}\nworkdir: {WORKDIR}\n"
+                f"policy: {allowlist.get('policy')}")
+    if cmd == "reset":
+        new_uuid = reset_session(allowlist, chat_id)
+        return f"🧹 session reset. next message starts fresh ({new_uuid})."
+    if cmd == "cancel":
+        return "requests are processed sequentially; nothing to cancel."
+    return None
 
 
 # ─── Update loop ───────────────────────────────────────────────────────────
@@ -317,6 +363,25 @@ def handle_update(token: str, update: dict[str, Any]) -> None:
     if not allowed:
         return
 
+    # cap prompt length
+    if len(text) > MAX_PROMPT_CHARS:
+        try:
+            tg_send(token, chat_id,
+                    f"❌ message too long ({len(text)} chars, max {MAX_PROMPT_CHARS}). "
+                    f"Break it up.")
+        except TelegramError:
+            pass
+        return
+
+    # slash commands handled locally
+    slash_reply = handle_slash(allowlist, chat_id, text)
+    if slash_reply is not None:
+        try:
+            tg_send(token, chat_id, slash_reply)
+        except TelegramError as exc:
+            log.warning("slash reply failed: %s", exc)
+        return
+
     session, first_use = session_for_chat(allowlist, chat_id)
 
     # Send a quick ack so the user knows we're working
@@ -326,8 +391,15 @@ def handle_update(token: str, update: dict[str, Any]) -> None:
     except TelegramError:
         pass
 
-    ok, output = run_claude(text, session, first_use)
-    if ok and first_use:
+    ok, output, invalid = run_claude(text, session, first_use)
+    # Self-heal: if session went bad, mint a fresh one and retry once
+    if not ok and invalid:
+        log.warning("session %s invalid; resetting and retrying", session)
+        session = reset_session(allowlist, chat_id)
+        ok, output, _ = run_claude(text, session, first_use=True)
+        if ok:
+            mark_session_started(allowlist, chat_id)
+    elif ok and first_use:
         mark_session_started(allowlist, chat_id)
     prefix = "" if ok else "⚠ "
     try:
