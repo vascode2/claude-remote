@@ -29,6 +29,7 @@ import signal
 import string
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -393,23 +394,31 @@ def handle_update(token: str, update: dict[str, Any]) -> None:
 
     session, first_use = session_for_chat(allowlist, chat_id)
 
-    # Send a quick ack so the user knows we're working
-    try:
-        tg_call(token, "sendChatAction",
-                {"chat_id": chat_id, "action": "typing"}, timeout=10)
-    except TelegramError:
-        pass
+    # Keep typing indicator alive while claude works (it auto-expires in ~5s).
+    stop_typing = threading.Event()
+    def _keep_typing():
+        while not stop_typing.wait(4):
+            try:
+                tg_call(token, "sendChatAction",
+                        {"chat_id": chat_id, "action": "typing"}, timeout=10)
+            except TelegramError:
+                pass
+    typer = threading.Thread(target=_keep_typing, daemon=True)
+    typer.start()
 
-    ok, output, invalid = run_claude(text, session, first_use)
-    # Self-heal: if session went bad, mint a fresh one and retry once
-    if not ok and invalid:
-        log.warning("session %s invalid; resetting and retrying", session)
-        session = reset_session(allowlist, chat_id)
-        ok, output, _ = run_claude(text, session, first_use=True)
-        if ok:
+    try:
+        ok, output, invalid = run_claude(text, session, first_use)
+        # Self-heal: if session went bad, mint a fresh one and retry once
+        if not ok and invalid:
+            log.warning("session %s invalid; resetting and retrying", session)
+            session = reset_session(allowlist, chat_id)
+            ok, output, _ = run_claude(text, session, first_use=True)
+            if ok:
+                mark_session_started(allowlist, chat_id)
+        elif ok and first_use:
             mark_session_started(allowlist, chat_id)
-    elif ok and first_use:
-        mark_session_started(allowlist, chat_id)
+    finally:
+        stop_typing.set()
     prefix = "" if ok else "⚠ "
     try:
         tg_send(token, chat_id, prefix + output)
