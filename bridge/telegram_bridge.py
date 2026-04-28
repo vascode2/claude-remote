@@ -60,6 +60,8 @@ HELP_TEXT = (
     "/help — this message\n"
     "/reset — start a fresh Claude session (forget prior context)\n"
     "/status — show current session id and working dir\n"
+    "/diff — show recent file changes (git diff HEAD~1..HEAD)\n"
+    "/log — show last 5 git commits\n"
     "/cancel — (no-op; sequential queue)\n"
     "\nAnything else is sent to Claude running in ~/claude-remote.\n"
     "Tip: use your phone's keyboard mic icon to dictate."
@@ -321,6 +323,28 @@ def handle_slash(allowlist: dict[str, Any], chat_id: int, text: str) -> str | No
     if cmd == "reset":
         new_uuid = reset_session(allowlist, chat_id)
         return f"🧹 session reset. next message starts fresh ({new_uuid})."
+    if cmd == "diff":
+        try:
+            out = subprocess.check_output(  # noqa: S603
+                ["/usr/bin/git", "-C", str(WORKDIR),
+                 "diff", "--stat", "HEAD~1..HEAD"],
+                stderr=subprocess.STDOUT, timeout=5,
+            ).decode().strip()
+            return out or "(no changes)"
+        except subprocess.CalledProcessError as exc:
+            return f"git diff failed: {exc.output.decode(errors='replace')[:500]}"
+        except Exception as exc:  # noqa: BLE001
+            return f"git diff error: {exc}"
+    if cmd == "log":
+        try:
+            out = subprocess.check_output(  # noqa: S603
+                ["/usr/bin/git", "-C", str(WORKDIR),
+                 "log", "-5", "--pretty=%h %s"],
+                stderr=subprocess.DEVNULL, timeout=3,
+            ).decode().strip()
+            return out or "(no commits)"
+        except Exception as exc:  # noqa: BLE001
+            return f"git log error: {exc}"
     if cmd == "cancel":
         return "requests are processed sequentially; nothing to cancel."
     return None

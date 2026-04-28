@@ -146,6 +146,29 @@ def cmd_set_token(args):
     print("now run: launchctl kickstart -k gui/$(id -u)/com.user.claude-remote-bridge")
 
 
+def cmd_logs(args):
+    n = "50"
+    follow = False
+    for a in args:
+        if a in ("-f", "--follow"):
+            follow = True
+        elif a.lstrip("-").isdigit():
+            n = a.lstrip("-")
+    log_path = Path.home() / "Library/Logs/claude-remote-bridge.log"
+    if not log_path.exists():
+        sys.exit(f"no log at {log_path}")
+    cmd = ["/usr/bin/tail", f"-{n}"]
+    if follow:
+        cmd.append("-f")
+    cmd.append(str(log_path))
+    os.execv(cmd[0], cmd)
+
+
+def cmd_restart(_args):
+    os.execvp("launchctl", ["launchctl", "kickstart", "-k",
+                            f"gui/{os.getuid()}/com.user.claude-remote-bridge"])
+
+
 COMMANDS = {
     "status": cmd_status,
     "pair": cmd_pair,
@@ -154,6 +177,8 @@ COMMANDS = {
     "policy": cmd_policy,
     "reset-session": cmd_reset_session,
     "set-token": cmd_set_token,
+    "logs": cmd_logs,
+    "restart": cmd_restart,
 }
 
 
