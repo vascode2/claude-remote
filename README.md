@@ -100,8 +100,10 @@ sends the assistant's reply back as a Telegram message.
 Slash commands (typed in chat):
 
 - `/help` — list of commands
-- `/status` — current session UUID + working dir
+- `/status` — current session UUID + working dir + git HEAD
 - `/reset` — start a fresh Claude session for this chat
+- `/diff` — git diff --stat HEAD~1..HEAD (recent file changes)
+- `/log` — last 5 git commits
 - `/cancel` — no-op (queue is sequential)
 
 ### On the Mac
@@ -121,6 +123,8 @@ Check / edit allowlist:
 ~/claude-remote/bridge/bridge_admin.py policy pairing|allowlist
 ~/claude-remote/bridge/bridge_admin.py reset-session <chat_id>
 ~/claude-remote/bridge/bridge_admin.py set-token <new-token>
+~/claude-remote/bridge/bridge_admin.py logs [N] [-f]   # tail bridge log
+~/claude-remote/bridge/bridge_admin.py restart         # kickstart -k bridge
 ```
 
 Live log:
