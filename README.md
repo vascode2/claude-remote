@@ -2,6 +2,15 @@
 
 Run Claude Code on this Mac, drive it from Telegram on your phone.
 
+> **⚠ Disclaimer.** This bridge runs Claude Code with
+> `--dangerously-skip-permissions`, meaning anything Claude is asked to do
+> via Telegram executes immediately on your Mac with your user permissions
+> (including arbitrary shell commands and file edits). It is intended for a
+> **single user**, gated to a personal Telegram allowlist, on a personal
+> machine. Do not deploy on shared systems and do not expose without
+> understanding the security model below. No warranty — see
+> [LICENSE](LICENSE).
+
 ## Architecture
 
 ```
@@ -82,7 +91,7 @@ claude --version
 If you have a git remote with a backup:
 
 ```zsh
-git clone <your-remote-url> ~/claude-remote
+git clone https://github.com/<your-user>/claude-remote ~/claude-remote
 ```
 
 Or if you're transferring from another Mac, copy the folder over (e.g.
@@ -328,3 +337,7 @@ your admin enables it.)
 | `--channels blocked by org policy` (you tried channels mode) | admin hasn't enabled `channelsEnabled` | Either ask admin or stay on this bridge |
 
 To reinstall everything from scratch: see commit history.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
