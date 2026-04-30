@@ -7,3 +7,4 @@ __pycache__/
 *.pyc
 bridge/.env
 bridge/state.json
+bridge/allowlist.json
