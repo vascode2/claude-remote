@@ -49,9 +49,136 @@ streaming into a single long-running session — instead we run a fresh
 `claude --print` per message, resuming a per-chat session UUID for context
 continuity.
 
-## First-time setup
+## Clean-slate install on a fresh Mac
 
-You only need to do steps 1–3 once.
+Use this if you're moving to a new computer or rebuilding from scratch.
+Assumes macOS (Apple Silicon or Intel). All commands run in zsh.
+
+### 0. Prerequisites
+
+```zsh
+# Homebrew (skip if installed)
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+# Required tooling
+brew install git coreutils                  # gtimeout comes from coreutils
+brew tap oven-sh/bun && brew install oven-sh/bun/bun   # not strictly required for the bridge, used by some workflows
+
+# Claude Code CLI (required)
+# follow https://docs.anthropic.com/claude-code  → installs `claude` on PATH
+# Then sign in once interactively:
+claude       # walks you through claude.ai login
+```
+
+Verify:
+
+```zsh
+command -v python3 git claude /opt/homebrew/bin/gtimeout
+claude --version
+```
+
+### 1. Clone (or restore) the repo
+
+If you have a git remote with a backup:
+
+```zsh
+git clone <your-remote-url> ~/claude-remote
+```
+
+Or if you're transferring from another Mac, copy the folder over (e.g.
+`rsync -av old-mac:~/claude-remote/ ~/claude-remote/`). The folder must
+end up at exactly `~/claude-remote/` — paths in the LaunchAgent plists
+hardcode it. (To use a different location, see "Relocating the install"
+below.)
+
+### 2. Install the LaunchAgents
+
+```zsh
+chmod +x ~/claude-remote/bridge/*.py ~/claude-remote/bridge/*.sh \
+         ~/claude-remote/auto-commit.sh ~/claude-remote/launchagents/install-agents.sh
+~/claude-remote/launchagents/install-agents.sh install
+```
+
+This expands the `__HOME__` placeholder in each plist, drops them into
+`~/Library/LaunchAgents/`, and `launchctl load -w`s them. Verify:
+
+```zsh
+launchctl list | grep claude-remote
+# expect three entries: bridge, autocommit, caffeinate
+~/claude-remote/bridge/doctor.sh
+# expect: DOCTOR OK  (token will say MISSING — that's next)
+```
+
+### 3. Get a bot token (BotFather)
+
+1. In Telegram, DM **@BotFather** → `/newbot`.
+2. Pick a display name and a unique username ending in `bot`.
+3. Copy the token (looks like `123456789:AAH...`).
+4. Recommended in BotFather:
+   - `/setjoingroups` → Disable (bot can't be added to groups)
+   - `/setprivacy` → Disable (bot reads all DM messages, which we want)
+5. **Enable Telegram 2FA** now: Settings → Privacy & Security → Two-Step
+   Verification. With `--dangerously-skip-permissions` this is the only
+   thing between a hostile actor with your account and full shell on the
+   Mac.
+
+### 4. Activate the bridge
+
+```zsh
+~/claude-remote/bridge/bridge_admin.py set-token 123456789:AAH...
+~/claude-remote/bridge/bridge_admin.py restart
+```
+
+### 5. Pair your phone
+
+1. From Telegram, DM your bot any text (e.g. `hi`).
+2. The bot replies with a 5-letter pairing code.
+3. On the Mac:
+
+   ```zsh
+   ~/claude-remote/bridge/bridge_admin.py pair <code>
+   ```
+
+4. Lock it down so no one else can ever pair:
+
+   ```zsh
+   ~/claude-remote/bridge/bridge_admin.py policy allowlist
+   ```
+
+5. Verify everything end-to-end:
+
+   ```zsh
+   ~/claude-remote/bridge/doctor.sh           # expect DOCTOR OK
+   ```
+
+   Then send `/help` in Telegram → the bot should reply with the slash
+   command menu. Send `say PINGOK` → Claude should reply `PINGOK`.
+
+### Relocating the install
+
+If you can't put the repo at `~/claude-remote/`, you'll need to update
+six places: `WORKDIR` in `bridge/telegram_bridge.py`, `BRIDGE_DIR` in
+`bridge/bridge_admin.py`, the `cd` path in `auto-commit.sh`, the path
+references in `CLAUDE.md`, and the `__HOME__/claude-remote/...` paths in
+the three plists under `launchagents/`. Then re-run
+`launchagents/install-agents.sh reinstall`.
+
+Easier alternative: install via the portable skill instead, which
+templatizes everything to whatever folder you point it at:
+
+```zsh
+python3 ~/.copilot/skills/telegram-claude-bridge/assets/install.py ~/your/path
+```
+
+(See [the skill](~/.copilot/skills/telegram-claude-bridge/SKILL.md) for
+details; it's also how you'd add a Telegram channel to other projects.)
+
+---
+
+## First-time setup (short version)
+
+If the bridge files and LaunchAgents are already in place (e.g. you just
+restored the folder and ran step 2 above), you only need steps 1–3 once.
 
 ### 1. Get a bot token
 
