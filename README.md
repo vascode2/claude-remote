@@ -37,10 +37,10 @@ Logs:
 
 ## Why not the official Telegram channel plugin?
 
-Tried it. The Ezurio organisation has `channelsEnabled: false` in managed
-settings. Claude Code logs `--channels blocked by org policy` and silently
-drops every inbound `<channel>` event. Until an admin enables it, channels
-are dead.
+Tried it. Our company's Claude Code organisation has `channelsEnabled: false`
+in managed settings. Claude Code logs `--channels blocked by org policy` and
+silently drops every inbound `<channel>` event. Until an admin enables it,
+channels are dead.
 
 This bridge gets the same end-user experience with no org dependency: it
 talks to Telegram directly and shells out to `claude --print`, which works
